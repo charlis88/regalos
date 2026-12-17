@@ -48,11 +48,11 @@ import {MindARThree} from './lib/mindar-image-three.prod.js';
 
 const $=id=>document.getElementById(id);
 const ASPECT=1060/1484;          // alto/ancho del cuadro
-const R=.62, LAP=7.5, BASE=-ASPECT/2+.02;   // radio de la vuelta, segundos por vuelta, altura del "piso"
+const ANCHO=.36, PASEO=16, FRENTE=.22, BASE=-ASPECT/2+.02;   // cuánto se aleja del centro, segundos de ida y vuelta, distancia delante del cuadro, altura del "piso"
 const song=$('song');
 
 /* ---------- video del burrito con fondo verde ---------- */
-const vid=document.createElement('video');vid.src='burrito.mp4';vid.loop=true;vid.muted=true;vid.playsInline=true;vid.setAttribute('playsinline','');vid.preload='auto';vid.crossOrigin='anonymous';
+const vid=document.createElement('video');vid.src='burrito.mp4';vid.loop=true;vid.muted=true;vid.playsInline=true;vid.setAttribute('playsinline','');vid.preload='auto';vid.defaultPlaybackRate=.8;vid.playbackRate=.8;vid.crossOrigin='anonymous';
 const vtex=new THREE.VideoTexture(vid);vtex.colorSpace=THREE.SRGBColorSpace;
 const keyMat=new THREE.ShaderMaterial({uniforms:{map:{value:vtex},op:{value:1}},transparent:true,depthWrite:false,side:THREE.DoubleSide,
   vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
@@ -84,7 +84,7 @@ function spark(pos,n,spread=.08,up=.25,size=.035){for(let i=0;i<n;i++){const s=n
 function note(pos){const s=new THREE.Sprite(new THREE.SpriteMaterial({map:noteTex,transparent:true,depthWrite:false}));s.position.copy(pos);s.scale.setScalar(.07);s.userData={t0:performance.now(),dx:(Math.random()-.5)*.1};s.renderOrder=4;root.add(s);notes.push(s)}
 
 function begin(){phase='show';t0=performance.now();song.currentTime=0;song.play().catch(()=>{});vid.play().catch(()=>{});
-  const p0=new THREE.Vector3(R,BASE+.15,0);spark(p0,40,.12,.35,.05);$('again').style.display='none'}
+  const p0=new THREE.Vector3(0,BASE+.15,FRENTE);spark(p0,40,.12,.35,.05);$('again').style.display='none'}
 function finale(){phase='end';spark(new THREE.Vector3(0,ASPECT/2,.05),70,.2,.4,.06);$('again').style.display='block'}
 
 async function start(){
@@ -111,10 +111,12 @@ function loop(){
     const el=(now-t0)/1000;
     // dónde está la cámara, vista desde el cuadro
     camLocal.copy(camera.position);root.worldToLocal(camLocal);
-    let a,appear=Math.min(1,el/.7);
-    if(phase==='show'){a=el/LAP*Math.PI*2}else{a=donkey.userData.a??0;const toFront=Math.PI/2;const d=((toFront-a)%(Math.PI*2)+Math.PI*3)%(Math.PI*2)-Math.PI;a+=d*.04;donkey.userData.a=a}
-    if(phase==='show')donkey.userData.a=a;
-    const x=Math.cos(a)*R,z=Math.sin(a)*R*.6,bob=Math.abs(Math.sin(el*7))*.012;
+    const appear=Math.min(1,el/.7);
+    // camina despacio de un lado al otro, delante del cuadro, como sobre la mesa
+    let x;
+    if(phase==='show'){x=Math.sin(el/PASEO*Math.PI*2)*ANCHO;donkey.userData.x=x}
+    else{x=(donkey.userData.x??0)*.97;donkey.userData.x=x}
+    const z=FRENTE,bob=Math.abs(Math.sin(el*5))*.01;
     prev.copy(donkey.position);donkey.position.set(x,BASE+.141+bob,z);
     // siempre de frente a la cámara, girando solo de lado
     donkey.rotation.set(0,Math.atan2(camLocal.x-x,camLocal.z-z),0);
