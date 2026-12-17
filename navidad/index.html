@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Feliz Navidad</title>
+<meta name="description" content="Regalo de Navidad interactivo: apunta la cámara al cuadro del nacimiento y aparece un niño en su burrito, cantando y dando vueltas alrededor del cuadro.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@600;700&family=DM+Sans:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{--night:#141a3c;--gold:#ffcf4a;--ink:#fffaf0}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0;background:#000;color:var(--ink);font:16px/1.5 "DM Sans",system-ui,sans-serif;overflow:hidden}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+#ar{position:fixed;inset:0}
+#start{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:18px;padding:max(24px,env(safe-area-inset-top)) 24px max(24px,env(safe-area-inset-bottom));
+  background:radial-gradient(120% 80% at 50% 10%,#2b3a8c 0%,var(--night) 55%,#070915 100%)}
+#start h1{font:700 clamp(40px,12vw,60px)/1.02 Fredoka,system-ui,sans-serif;margin:0;color:var(--gold);text-shadow:0 0 30px #ffcf4a66}
+#start p{margin:0;max-width:30ch;font-size:18px;color:#e9e6ff}
+.star{width:70px;height:70px;filter:drop-shadow(0 0 18px #ffcf4a)}
+button{font:700 19px/1 "DM Sans",sans-serif;border:0;border-radius:999px;min-height:58px;padding:0 34px;background:var(--gold);color:#2a1c00;cursor:pointer;box-shadow:0 6px 24px #ffcf4a55}
+button:focus-visible{outline:3px solid #fff;outline-offset:3px}
+#msg{font-size:15px;color:#cfd3ff;min-height:1.4em}
+#hint{position:fixed;left:50%;bottom:max(22px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:10;background:#141a3ce6;border-radius:16px;padding:10px 16px;font-size:16px;text-align:center;width:max-content;max-width:calc(100% - 28px);display:none}
+#again{position:fixed;left:50%;bottom:max(22px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:11;display:none}
+.hide{display:none!important}
+</style>
+</head>
+<body>
+<div id="ar"></div>
+
+<section id="start">
+  <svg class="star" viewBox="0 0 100 100" aria-hidden="true"><path d="M50 2 L58 42 L98 50 L58 58 L50 98 L42 58 L2 50 L42 42 Z" fill="#ffcf4a"/><circle cx="50" cy="50" r="9" fill="#fff8d6"/></svg>
+  <h1>¡Feliz<br>Navidad!</h1>
+  <p>Sube el volumen, toca el botón y apunta la cámara al cuadro.</p>
+  <button id="go" type="button">Empezar</button>
+  <div id="msg"></div>
+</section>
+<div id="hint">Apunta la cámara al cuadro</div>
+<button id="again" type="button">Otra vez</button>
+
+<audio id="song" src="cancion.mp3" preload="auto" playsinline></audio>
+
+<script type="importmap">{"imports":{"three":"./lib/three.module.js","three/addons/":"./lib/addons/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import {MindARThree} from './lib/mindar-image-three.prod.js';
+
+const $=id=>document.getElementById(id);
+const ASPECT=1060/1484;          // alto/ancho del cuadro
+const R=.62, LAP=7.5, BASE=-ASPECT/2+.02;   // radio de la vuelta, segundos por vuelta, altura del "piso"
+const song=$('song');
+
+/* ---------- video del burrito con fondo verde ---------- */
+const vid=document.createElement('video');vid.src='burrito.mp4';vid.loop=true;vid.muted=true;vid.playsInline=true;vid.setAttribute('playsinline','');vid.preload='auto';vid.crossOrigin='anonymous';
+const vtex=new THREE.VideoTexture(vid);vtex.colorSpace=THREE.SRGBColorSpace;
+const keyMat=new THREE.ShaderMaterial({uniforms:{map:{value:vtex},op:{value:1}},transparent:true,depthWrite:false,side:THREE.DoubleSide,
+  vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+  fragmentShader:`uniform sampler2D map;uniform float op;varying vec2 vUv;void main(){vec4 c=texture2D(map,vUv);
+    float g=c.g-max(c.r,c.b);float a=1.-smoothstep(.05,.2,g);if(a<.02)discard;c.g=min(c.g,max(c.r,c.b)*1.06);
+    gl_FragColor=vec4(c.rgb,a*op);
+    #include <colorspace_fragment>
+  }`});
+
+/* ---------- texturas hechas en el momento ---------- */
+function canvasTex(w,h,draw){const cv=document.createElement('canvas');cv.width=w;cv.height=h;draw(cv.getContext('2d'),w,h);const t=new THREE.CanvasTexture(cv);t.colorSpace=THREE.SRGBColorSpace;return t}
+const glowTex=canvasTex(128,128,(x,w)=>{const g=x.createRadialGradient(w/2,w/2,0,w/2,w/2,w/2);g.addColorStop(0,'rgba(255,248,214,1)');g.addColorStop(.25,'rgba(255,207,74,.9)');g.addColorStop(1,'rgba(255,207,74,0)');x.fillStyle=g;x.fillRect(0,0,w,w)});
+const shadowTex=canvasTex(128,64,(x,w,h)=>{const g=x.createRadialGradient(w/2,h/2,0,w/2,h/2,w/2);g.addColorStop(0,'rgba(0,0,0,.55)');g.addColorStop(1,'rgba(0,0,0,0)');x.fillStyle=g;x.scale(1,.5);x.fillRect(0,0,w,h*2)});
+const noteTex=canvasTex(128,128,(x,w)=>{x.fillStyle='#ffcf4a';x.strokeStyle='#7a4b00';x.lineWidth=6;x.font='700 104px Fredoka, sans-serif';x.textAlign='center';x.textBaseline='middle';x.strokeText('♪',w/2,w/2);x.fillText('♪',w/2,w/2)});
+const titleTex=canvasTex(1024,256,(x,w,h)=>{x.font='700 150px Fredoka, sans-serif';x.textAlign='center';x.textBaseline='middle';x.shadowColor='rgba(255,207,74,.9)';x.shadowBlur=30;x.lineWidth=14;x.strokeStyle='#5a2a00';x.strokeText('¡Feliz Navidad!',w/2,h/2);x.fillStyle='#ffd65c';x.fillText('¡Feliz Navidad!',w/2,h/2)});
+
+let mind,renderer,scene,camera,anchor,root,donkey,shadow,title,occluder,started=false,found=false,t0=0,phase='idle',sparks=[],notes=[];
+function setup(){
+  root=new THREE.Group();anchor.group.add(root);
+  // tapa invisible del tamaño del cuadro: esconde al burrito cuando pasa por detrás
+  occluder=new THREE.Mesh(new THREE.PlaneGeometry(1,ASPECT),new THREE.MeshBasicMaterial({colorWrite:false}));occluder.renderOrder=-1;root.add(occluder);
+  donkey=new THREE.Mesh(new THREE.PlaneGeometry(1,9/16),keyMat);donkey.scale.setScalar(.001);donkey.renderOrder=2;root.add(donkey);
+  shadow=new THREE.Mesh(new THREE.PlaneGeometry(.3,.12),new THREE.MeshBasicMaterial({map:shadowTex,transparent:true,depthWrite:false}));shadow.rotation.x=-Math.PI/2;shadow.renderOrder=1;root.add(shadow);
+  title=new THREE.Mesh(new THREE.PlaneGeometry(.9,.225),new THREE.MeshBasicMaterial({map:titleTex,transparent:true,depthWrite:false}));title.position.set(0,ASPECT/2+.16,.02);title.scale.setScalar(.001);title.renderOrder=3;root.add(title);
+  const L=new THREE.HemisphereLight(0xffffff,0x444444,1);scene.add(L);
+}
+function spark(pos,n,spread=.08,up=.25,size=.035){for(let i=0;i<n;i++){const s=new THREE.Sprite(new THREE.SpriteMaterial({map:glowTex,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending}));
+  s.position.copy(pos);s.scale.setScalar(size*(.4+Math.random()));s.userData={v:new THREE.Vector3((Math.random()-.5)*spread*3,Math.random()*up+.05,(Math.random()-.5)*spread*3),t0:performance.now(),life:900+Math.random()*700};s.renderOrder=4;root.add(s);sparks.push(s)}}
+function note(pos){const s=new THREE.Sprite(new THREE.SpriteMaterial({map:noteTex,transparent:true,depthWrite:false}));s.position.copy(pos);s.scale.setScalar(.07);s.userData={t0:performance.now(),dx:(Math.random()-.5)*.1};s.renderOrder=4;root.add(s);notes.push(s)}
+
+function begin(){phase='show';t0=performance.now();song.currentTime=0;song.play().catch(()=>{});vid.play().catch(()=>{});
+  const p0=new THREE.Vector3(R,BASE+.15,0);spark(p0,40,.12,.35,.05);$('again').style.display='none'}
+function finale(){phase='end';spark(new THREE.Vector3(0,ASPECT/2,.05),70,.2,.4,.06);$('again').style.display='block'}
+
+async function start(){
+  $('go').disabled=true;$('msg').textContent='Abriendo la cámara…';
+  try{song.load();await song.play();song.pause();song.currentTime=0}catch(e){}
+  try{await vid.play();vid.pause()}catch(e){}
+  mind=new MindARThree({container:$('ar'),imageTargetSrc:'cuadro.mind',uiLoading:'no',uiScanning:'no',uiError:'no',filterMinCF:.0001,filterBeta:.001});
+  ({renderer,scene,camera}=mind);renderer.outputColorSpace=THREE.SRGBColorSpace;
+  anchor=mind.addAnchor(0);setup();
+  anchor.onTargetFound=()=>{found=true;$('hint').style.display='none';if(phase==='idle')begin()};
+  anchor.onTargetLost=()=>{found=false;if(phase!=='end')$('hint').style.display='block'};
+  try{await mind.start()}catch(e){$('go').disabled=false;$('msg').textContent='No se pudo abrir la cámara. Dale "Permitir" e inténtalo otra vez.';return}
+  $('start').classList.add('hide');$('hint').style.display='block';started=true;
+  renderer.setAnimationLoop(loop);
+}
+$('go').onclick=start;
+$('again').onclick=()=>{title.scale.setScalar(.001);begin()};
+song.addEventListener('ended',()=>{if(phase==='show')finale()});
+
+const camLocal=new THREE.Vector3(),prev=new THREE.Vector3(),tmp=new THREE.Vector3();let lastNote=0,lastTrail=0;
+function loop(){
+  const now=performance.now();
+  if(phase==='show'||phase==='end'){
+    const el=(now-t0)/1000;
+    // dónde está la cámara, vista desde el cuadro
+    camLocal.copy(camera.position);root.worldToLocal(camLocal);
+    let a,appear=Math.min(1,el/.7);
+    if(phase==='show'){a=el/LAP*Math.PI*2}else{a=donkey.userData.a??0;const toFront=Math.PI/2;const d=((toFront-a)%(Math.PI*2)+Math.PI*3)%(Math.PI*2)-Math.PI;a+=d*.04;donkey.userData.a=a}
+    if(phase==='show')donkey.userData.a=a;
+    const x=Math.cos(a)*R,z=Math.sin(a)*R*.6,bob=Math.abs(Math.sin(el*7))*.012;
+    prev.copy(donkey.position);donkey.position.set(x,BASE+.141+bob,z);
+    // siempre de frente a la cámara, girando solo de lado
+    donkey.rotation.set(0,Math.atan2(camLocal.x-x,camLocal.z-z),0);
+    // ¿va hacia la izquierda o la derecha en la pantalla? voltear el video
+    tmp.copy(donkey.position).sub(prev);const right=new THREE.Vector3(1,0,0).applyQuaternion(donkey.quaternion);const dir=tmp.dot(right);
+    if(Math.abs(dir)>1e-5)donkey.userData.flip=dir<0?-1:1;
+    const s=.5*(appear<1?(appear+Math.sin(appear*Math.PI)*.25):1);donkey.scale.set(s*(donkey.userData.flip||1),s,s);
+    shadow.position.set(x,BASE+.001,z);shadow.scale.setScalar(Math.max(.001,s*2));
+    if(phase==='show'&&now-lastNote>650){lastNote=now;note(new THREE.Vector3(x,BASE+.3,z))}
+    if(now-lastTrail>90){lastTrail=now;spark(new THREE.Vector3(x,BASE+.05,z),1,.02,.08,.025)}
+    if(phase==='end'){const k=Math.min(1,(now-(donkey.userData.endT||(donkey.userData.endT=now)))/700);title.scale.setScalar(Math.max(.001,k+Math.sin(k*Math.PI)*.15));title.position.y=ASPECT/2+.16+Math.sin(now/600)*.01}
+  }
+  for(let i=sparks.length-1;i>=0;i--){const s=sparks[i],u=s.userData,t=(now-u.t0)/u.life;s.position.addScaledVector(u.v,.016);u.v.y-=.004;s.material.opacity=Math.max(0,1-t);if(t>=1){root.remove(s);s.material.dispose();sparks.splice(i,1)}}
+  for(let i=notes.length-1;i>=0;i--){const s=notes[i],u=s.userData,t=(now-u.t0)/1600;s.position.y+=.0016;s.position.x+=Math.sin(t*6)*.0015+u.dx*.01;s.material.opacity=Math.max(0,1-t);if(t>=1){root.remove(s);s.material.dispose();notes.splice(i,1)}}
+  renderer.render(scene,camera);
+}
+</script>
+</body>
+</html>
